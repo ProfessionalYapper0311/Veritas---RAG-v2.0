@@ -24,7 +24,7 @@ jobs:
   # ============================================================================
   ci:
     name: Continuous Integration
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, veritas-ec2]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4.2.2
@@ -82,7 +82,7 @@ jobs:
     name: Continuous Deployment (ECR + EC2)
     needs: ci
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, veritas-ec2]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4.2.2
