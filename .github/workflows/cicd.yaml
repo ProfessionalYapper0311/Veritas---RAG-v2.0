@@ -117,44 +117,67 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Deploy to Amazon EC2 via SSH
-        uses: appleboy/ssh-action@v1.2.0
+      - name: Deploy container on EC2 (self-hosted runner)
+        shell: bash
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           ECR_REPOSITORY: ${{ secrets.ECR_REPOSITORY }}
           IMAGE_TAG: ${{ github.sha }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: ${{ secrets.AWS_REGION }}
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          envs: ECR_REGISTRY,ECR_REPOSITORY,IMAGE_TAG,AWS_REGION
-          script: |
-            echo "=== 1. Authenticating Docker with Amazon ECR ==="
-            aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REGISTRY
+          S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_EMBED_MODEL: ${{ secrets.GEMINI_EMBED_MODEL }}
+          GEMINI_CHAT_MODEL: ${{ secrets.GEMINI_CHAT_MODEL }}
+          EMBED_DIMENSION: ${{ secrets.EMBED_DIMENSION }}
+          PINECONE_API_KEY: ${{ secrets.PINECONE_API_KEY }}
+          PINECONE_INDEX_NAME: ${{ secrets.PINECONE_INDEX_NAME }}
+          PINECONE_CLOUD: ${{ secrets.PINECONE_CLOUD }}
+          PINECONE_REGION: ${{ secrets.PINECONE_REGION }}
+          PINECONE_READY_TIMEOUT: ${{ secrets.PINECONE_READY_TIMEOUT }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RIUS_API_KEY: ${{ secrets.RIUS_API_KEY }}
+          RIUS_SERVICE_NAME: ${{ secrets.RIUS_SERVICE_NAME }}
+          RIUS_DISABLED: ${{ secrets.RIUS_DISABLED }}
+          RIUS_CAPTURE_CONTENT: ${{ secrets.RIUS_CAPTURE_CONTENT }}
+          HITL_ENABLED: ${{ secrets.HITL_ENABLED }}
+          MEMORY_TURNS: ${{ secrets.MEMORY_TURNS }}
+        run: |
+          echo "=== 1. Pulling latest image from ECR ==="
+          docker pull "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-            echo "=== 2. Pulling latest image from ECR ==="
-            docker pull $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          echo "=== 2. Stopping previous container (if running) ==="
+          docker stop veritas-rag || true
+          docker rm veritas-rag || true
 
-            echo "=== 3. Stopping previous container (if running) ==="
-            docker stop veritas-rag || true
-            docker rm veritas-rag || true
+          echo "=== 3. Starting updated container ==="
+          ENV_FLAGS=()
+          if [ -f "$HOME/.env" ]; then
+            echo "Loading environment variables from $HOME/.env"
+            ENV_FLAGS+=(--env-file "$HOME/.env")
+          else
+            echo "$HOME/.env not found; passing configured GitHub environment secrets"
+            for var in \
+              AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION S3_BUCKET \
+              GEMINI_API_KEY GEMINI_EMBED_MODEL GEMINI_CHAT_MODEL EMBED_DIMENSION \
+              PINECONE_API_KEY PINECONE_INDEX_NAME PINECONE_CLOUD PINECONE_REGION PINECONE_READY_TIMEOUT \
+              DATABASE_URL RIUS_API_KEY RIUS_SERVICE_NAME RIUS_DISABLED RIUS_CAPTURE_CONTENT \
+              HITL_ENABLED MEMORY_TURNS; do
+              if [ -n "${!var:-}" ]; then
+                ENV_FLAGS+=(-e "$var")
+              fi
+            done
+          fi
 
-            echo "=== 4. Starting updated container ==="
-            ENV_FLAG=""
-            if [ -f "$HOME/.env" ]; then
-              echo "Loading environment variables from $HOME/.env"
-              ENV_FLAG="--env-file $HOME/.env"
-            fi
+          docker run -d \
+            --name veritas-rag \
+            --restart always \
+            -p 8000:8000 \
+            ${ENV_FLAGS[@]+"${ENV_FLAGS[@]}"} \
+            "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-            docker run -d \
-              --name veritas-rag \
-              --restart always \
-              -p 8000:8000 \
-              $ENV_FLAG \
-              $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          echo "=== 4. Cleaning up dangling images ==="
+          docker image prune -f
 
-            echo "=== 5. Cleaning up dangling images ==="
-            docker image prune -f
-
-            echo "=== Deployment to EC2 completed successfully ==="
+          echo "=== Deployment on EC2 completed successfully ==="
